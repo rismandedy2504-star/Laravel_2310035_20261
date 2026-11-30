@@ -3,20 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Services\ProfilePhotoService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
 class ProfileController extends Controller
 {
-    protected $photoService;
-
-    public function __construct(ProfilePhotoService $photoService)
-    {
-        $this->photoService = $photoService;
-    }
-
     /**
      * Update profil user (nama, email, no_hp)
      * 
@@ -89,52 +81,50 @@ class ProfileController extends Controller
     }
 
     /**
-     * Upload foto profil
+     * Upload foto profil (Simple version - No processing)
      * 
      * POST /api/profile/photo
      */
     public function uploadPhoto(Request $request)
     {
-        $user = $request->user();
-
         $request->validate([
-            'foto' => 'required|file|mimes:jpg,jpeg,webp,png|max:5120', // max 5MB
+            'foto' => 'required|image|mimes:jpeg,png,jpg,gif,webp|max:5120', // 5MB
         ], [
             'foto.required' => 'Foto wajib dipilih.',
-            'foto.file' => 'File yang diunggah harus berupa file.',
-            'foto.mimes' => 'Format foto hanya boleh JPG, JPEG, PNG, atau WebP.',
+            'foto.image' => 'File harus berupa gambar.',
+            'foto.mimes' => 'Format foto hanya boleh JPEG, PNG, JPG, GIF, atau WebP.',
             'foto.max' => 'Ukuran foto maksimal 5MB.',
         ]);
 
-        try {
-            $file = $request->file('foto');
-            $oldPhotoPath = $user->foto;
+        $user = auth()->user();
 
-            // Upload dan proses foto
-            $photoPath = $this->photoService->uploadAndProcessPhoto($file, $oldPhotoPath);
+        if ($request->hasFile('foto')) {
+            // Hapus foto lama jika ada
+            if ($user->foto && \Storage::disk('public')->exists($user->foto)) {
+                \Storage::disk('public')->delete($user->foto);
+            }
 
-            // Update path foto di database
-            $user->update([
-                'foto' => $photoPath,
-            ]);
+            // Simpan foto baru TANPA processing
+            $path = $request->file('foto')->store('profiles', 'public');
+
+            // Update database
+            $user->foto = $path;
+            $user->save();
+
+            // Generate photo URL
+            $photoUrl = url('storage/' . $path);
 
             return response()->json([
                 'success' => true,
                 'message' => 'Foto profil berhasil diperbarui.',
-                'user' => $user->fresh(),
-                'photo_url' => $this->photoService->getPhotoUrl($photoPath),
+                'user' => $user,
+                'photo_url' => $photoUrl,
             ], 200);
-
-        } catch (\InvalidArgumentException $e) {
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Terjadi kesalahan saat mengunggah foto: ' . $e->getMessage(),
-            ], 500);
         }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Tidak ada foto yang diunggah.',
+        ], 400);
     }
 }
